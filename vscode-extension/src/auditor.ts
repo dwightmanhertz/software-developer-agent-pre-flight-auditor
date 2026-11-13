@@ -106,24 +106,80 @@ RULES FOR QUESTIONS:
 
   const userContextPayload = buildAuditPayload(prompt, context);
 
+  const AUDIT_RESPONSE_SCHEMA = {
+    type: 'json_schema' as const,
+    json_schema: {
+      name: 'preflight_audit_result',
+      strict: true,
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['detected_assumptions', 'blast_radius_risks', 'questions', 'architectural_notes'],
+        properties: {
+          detected_assumptions: {
+            type: 'array',
+            items: { type: 'string' }
+          },
+          blast_radius_risks: {
+            type: 'array',
+            items: { type: 'string' }
+          },
+          questions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['id', 'question', 'options'],
+              properties: {
+                id: { type: 'string' },
+                question: { type: 'string' },
+                options: {
+                  type: 'array',
+                  items: { type: 'string' }
+                }
+              }
+            }
+          },
+          architectural_notes: {
+            type: 'array',
+            items: { type: 'string' }
+          }
+        }
+      }
+    }
+  };
+
+  type ResponseFormatMode = 'json_schema' | 'json_object' | 'none';
+
   const executeCompletion = async (
     activeClient: OpenAI,
-    useJsonResponseFormat: boolean
-  ): Promise<AuditResult> => {
+    formatMode: ResponseFormatMode,
+    includeReasoningEffort: boolean
+  ): Promise<{ result: AuditResult; finishReason: string }> => {
+    const effortLabel = includeReasoningEffort && config.reasoningEffort !== 'default' ? config.reasoningEffort : 'omitted';
     log(
-      `Sending completion request (model=${config.model}, temp=${config.temperature}, max_tokens=2500, response_format=${useJsonResponseFormat ? 'json_object' : 'none'})`
+      `Sending completion request (model=${config.model}, temp=${config.temperature}, max_tokens=${config.maxTokens}, reasoning_effort=${effortLabel}, response_format=${formatMode})`
     );
 
-    const requestBody: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
+    const requestBody: any = {
       model: config.model,
       temperature: config.temperature,
-      max_tokens: 2500,
+      max_tokens: config.maxTokens,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userContextPayload }
-      ],
-      ...(useJsonResponseFormat ? { response_format: { type: 'json_object' } } : {})
+      ]
     };
+
+    if (includeReasoningEffort && config.reasoningEffort !== 'default') {
+      requestBody.reasoning_effort = config.reasoningEffort;
+    }
+
+    if (formatMode === 'json_schema') {
+      requestBody.response_format = AUDIT_RESPONSE_SCHEMA;
+    } else if (formatMode === 'json_object') {
+      requestBody.response_format = { type: 'json_object' };
+    }
 
     const response = await activeClient.chat.completions.create(requestBody, { signal });
     const choice = response.choices?.[0];
@@ -156,10 +212,23 @@ RULES FOR QUESTIONS:
     if (rawContent.trim().length > 0) {
       const parsed = parseAndValidateAuditResult(rawContent, prompt);
       if (!parsed.usedFallback) {
-        return parsed;
+        return { result: parsed, finishReason };
       }
+
+      if (finishReason === 'length') {
+        const truncationMsg = `Response truncated at max_tokens=${config.maxTokens} (${rawReasoning.length} reasoning chars, ${rawContent.length} content chars). Increase "agentPreflight.maxTokens" or use a non-thinking model.`;
+        log(`Parse note (truncated): ${truncationMsg}`);
+        return {
+          result: {
+            ...parsed,
+            fallbackReason: truncationMsg
+          },
+          finishReason
+        };
+      }
+
       log(`Parse note (content): ${parsed.fallbackReason || 'Fallback triggered'}`);
-      return parsed;
+      return { result: parsed, finishReason };
     }
 
     // If message.content is completely empty, inspect reasoning fields in case the local model placed JSON inside reasoning
@@ -167,51 +236,93 @@ RULES FOR QUESTIONS:
       const parsedFromReasoning = parseAndValidateAuditResult(rawReasoning, prompt);
       if (!parsedFromReasoning.usedFallback) {
         log('Extracted structured JSON from reasoning field after empty message.content.');
-        return parsedFromReasoning;
+        return { result: parsedFromReasoning, finishReason };
       }
     }
 
     return {
-      detected_assumptions: [],
-      blast_radius_risks: [],
-      questions: [],
-      architectural_notes: [],
-      usedFallback: true,
-      fallbackReason:
-        finishReason === 'length'
-          ? 'Model reached max_tokens (2500) before emitting JSON content (often caused by extended thinking output).'
-          : 'Model returned empty message.content.',
-      rawResponsePreview: redactSecrets((rawContent || rawReasoning || '(empty response)').slice(0, 800))
+      result: {
+        detected_assumptions: [],
+        blast_radius_risks: [],
+        questions: [],
+        architectural_notes: [],
+        usedFallback: true,
+        fallbackReason:
+          finishReason === 'length'
+            ? `Model hit max_tokens (${config.maxTokens}) while thinking (${rawReasoning.length} reasoning chars) before emitting JSON. Increase "agentPreflight.maxTokens" in Settings.`
+            : 'Model returned empty message.content.',
+        rawResponsePreview: redactSecrets((rawContent || rawReasoning || '(empty response)').slice(0, 800))
+      },
+      finishReason
     };
   };
 
   const runCompletionWithRetry = async (activeClient: OpenAI): Promise<AuditResult> => {
-    try {
-      const initialResult = await executeCompletion(activeClient, true);
+    const formatModes: ResponseFormatMode[] = ['json_schema', 'json_object', 'none'];
+    let allowReasoningEffort = config.reasoningEffort !== 'default';
+    let lastResult: AuditResult | null = null;
 
-      // Many local servers/thinking models return "{}" or empty content when response_format: json_object is forced.
-      // Automatically retry once without response_format before surfacing a fallback warning.
-      if (initialResult.usedFallback || (initialResult.questions.length === 0 && initialResult.detected_assumptions.length === 0)) {
-        log('Initial json_object request yielded empty/unstructured result. Retrying once without response_format...');
-        const plainResult = await executeCompletion(activeClient, false);
-        if (!plainResult.usedFallback) {
-          return plainResult;
+    for (let i = 0; i < formatModes.length; i++) {
+      const mode = formatModes[i];
+      try {
+        const { result, finishReason } = await executeCompletion(activeClient, mode, allowReasoningEffort);
+        lastResult = result;
+
+        // If valid structured result was returned, we're done
+        if (!result.usedFallback) {
+          return result;
         }
-        return initialResult.usedFallback ? plainResult : initialResult;
-      }
 
-      return initialResult;
-    } catch (error: any) {
-      if (signal?.aborted) {
-        throw new Error('Pre-Flight audit was cancelled.');
+        // Never burn another multi-minute call on the same max_tokens if the model already hit the token limit
+        if (finishReason === 'length') {
+          return result;
+        }
+
+        // Otherwise try next simpler format mode (e.g. 'none') if available
+        if (i < formatModes.length - 1) {
+          log(`Format "${mode}" yielded unparseable response; trying "${formatModes[i + 1]}"...`);
+        }
+      } catch (error: any) {
+        if (signal?.aborted) {
+          throw new Error('Pre-Flight audit was cancelled.');
+        }
+
+        const msg = String(error?.message || '');
+        const isReasoningRejected =
+          allowReasoningEffort &&
+          error?.status === 400 &&
+          /reasoning_effort|unknown.*field|extra.*permitted|unrecognized/i.test(msg);
+
+        if (isReasoningRejected) {
+          log(`Endpoint rejected reasoning_effort (${msg.slice(0, 120)}). Retrying without reasoning_effort...`);
+          allowReasoningEffort = false;
+          i--; // Retry same format mode without reasoning_effort
+          continue;
+        }
+
+        const isFormatRejected =
+          mode !== 'none' &&
+          (error?.status === 400 || /response_format|json_schema|json_object/i.test(msg));
+
+        if (isFormatRejected && i < formatModes.length - 1) {
+          log(`Endpoint rejected response_format=${mode} (${msg.slice(0, 120)}). Trying "${formatModes[i + 1]}"...`);
+          continue;
+        }
+
+        throw error;
       }
-      const msg = String(error?.message || '');
-      if (msg.includes('response_format') || msg.includes('json_object') || error?.status === 400) {
-        log(`Endpoint rejected response_format=json_object (${msg.slice(0, 120)}). Retrying without response_format...`);
-        return await executeCompletion(activeClient, false);
-      }
-      throw error;
     }
+
+    return (
+      lastResult || {
+        detected_assumptions: [],
+        blast_radius_risks: [],
+        questions: [],
+        architectural_notes: [],
+        usedFallback: true,
+        fallbackReason: 'LLM failed to return a parseable JSON audit response.'
+      }
+    );
   };
 
   try {

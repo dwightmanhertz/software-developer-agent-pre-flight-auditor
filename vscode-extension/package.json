@@ -112,6 +112,21 @@
           "maximum": 1,
           "description": "Sampling temperature for the Staff Engineer auditor."
         },
+        "agentPreflight.maxTokens": {
+          "type": "number",
+          "scope": "application",
+          "default": 8192,
+          "minimum": 1024,
+          "maximum": 32768,
+          "description": "Maximum completion tokens (includes reasoning/thinking tokens on models like Qwen3 or DeepSeek-R1)."
+        },
+        "agentPreflight.reasoningEffort": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["low", "medium", "high", "default"],
+          "default": "low",
+          "description": "Reasoning budget hint sent to thinking-capable models (set to 'low' for fast audits, or 'default' to omit)."
+        },
         "agentPreflight.timeoutSeconds": {
           "type": "number",
           "scope": "application",

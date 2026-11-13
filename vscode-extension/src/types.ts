@@ -59,6 +59,8 @@ export interface ExtensionConfig {
   apiKey: string;
   model: string;
   temperature: number;
+  maxTokens: number;
+  reasoningEffort: 'low' | 'medium' | 'high' | 'default';
   timeoutSeconds: number;
   outputFormat: 'markdown' | 'cursorrules' | 'claude-code' | 'aider';
   autoClipboard: boolean;

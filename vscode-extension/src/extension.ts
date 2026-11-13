@@ -151,7 +151,9 @@ async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: s
           });
 
           logMessage(`--- Starting Pre-Flight Audit ---`);
-          logMessage(`Endpoint: ${config.endpoint} | Model: ${config.model} | Timeout: ${config.timeoutSeconds}s`);
+          logMessage(
+            `Endpoint: ${config.endpoint} | Model: ${config.model} | MaxTokens: ${config.maxTokens} | ReasoningEffort: ${config.reasoningEffort} | Timeout: ${config.timeoutSeconds}s`
+          );
           logMessage(
             `Context: root=${workspaceContext.rootName}, manifest=${
               workspaceContext.manifest?.rawSummary || 'none detected'
@@ -187,12 +189,16 @@ async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: s
       const fallbackChoice = await vscode.window.showWarningMessage(
         `Model "${config.model}" did not return structured clarifying questions (${result.fallbackReason || 'invalid JSON output'}). Check the 'Agent Pre-Flight' Output log to inspect the raw response.`,
         'Show Output Log',
-        'Generate Spec Anyway',
-        'Cancel'
+        'Open Extension Settings',
+        'Generate Spec Anyway'
       );
 
       if (fallbackChoice === 'Show Output Log') {
         outputChannel?.show(true);
+        return;
+      }
+      if (fallbackChoice === 'Open Extension Settings') {
+        await vscode.commands.executeCommand('workbench.action.openSettings', 'agentPreflight');
         return;
       }
       if (fallbackChoice !== 'Generate Spec Anyway') {
