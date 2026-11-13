@@ -32,9 +32,7 @@
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
-    "onCommand:agent-preflight.audit",
-    "onCommand:agent-preflight.quickAudit",
-    "onCommand:agent-preflight.configure"
+    "onStartupFinished"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
