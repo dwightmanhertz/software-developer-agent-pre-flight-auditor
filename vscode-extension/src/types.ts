@@ -42,6 +42,7 @@ export interface AuditResult {
   blast_radius_risks: string[];
   questions: AuditorQuestion[];
   architectural_notes?: string[];
+  verification_criteria?: string[];
   usedFallback?: boolean;
   fallbackReason?: string;
   rawResponsePreview?: string;
@@ -65,4 +66,5 @@ export interface ExtensionConfig {
   outputFormat: 'markdown' | 'cursorrules' | 'claude-code' | 'aider';
   autoClipboard: boolean;
   openSpecSplit: boolean;
+  includeActiveFile: 'selectionOnly' | 'always' | 'never';
 }

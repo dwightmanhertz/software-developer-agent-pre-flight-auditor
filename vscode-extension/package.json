@@ -153,6 +153,13 @@
           "scope": "application",
           "default": true,
           "description": "Open the generated spec in a side-by-side editor tab upon completion."
+        },
+        "agentPreflight.includeActiveFile": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["selectionOnly", "always", "never"],
+          "default": "selectionOnly",
+          "description": "Controls when the active editor file is included as context: 'selectionOnly' (default, only when text is selected), 'always', or 'never'."
         }
       }
     }

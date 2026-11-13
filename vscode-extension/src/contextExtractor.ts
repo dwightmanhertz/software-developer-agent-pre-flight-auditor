@@ -39,7 +39,9 @@ export function redactSecrets(input: string): string {
  * 2. Project manifest: parses package.json, Cargo.toml, pyproject.toml, go.mod, etc.
  * 3. File tree summary: shallow listing of top-level directories and primary source dirs.
  */
-export async function extractWorkspaceContext(): Promise<WorkspaceContext> {
+export async function extractWorkspaceContext(options?: {
+  includeActiveFile?: boolean;
+}): Promise<WorkspaceContext> {
   if (!vscode.workspace.isTrusted) {
     throw new Error('Workspace is not trusted. Trust this workspace to enable Pre-Flight context extraction.');
   }
@@ -50,8 +52,9 @@ export async function extractWorkspaceContext(): Promise<WorkspaceContext> {
   const rootPath = rootFolder ? rootFolder.uri.fsPath : process.cwd();
   const rootName = rootFolder ? rootFolder.name : path.basename(rootPath);
 
-  // 1. Active Document Context
-  const activeDoc = extractActiveDocument(rootPath);
+  // 1. Active Document Context (only when enabled)
+  const includeActiveFile = options?.includeActiveFile ?? true;
+  const activeDoc = includeActiveFile ? extractActiveDocument(rootPath) : undefined;
 
   // 2. Project Manifest Context
   const manifest = await extractProjectManifest(rootFolder);

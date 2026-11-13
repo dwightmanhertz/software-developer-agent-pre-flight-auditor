@@ -94,6 +94,12 @@ export async function getExtensionConfig(secrets: vscode.SecretStorage): Promise
   const rawTimeout = cfg.get<number>('timeoutSeconds', 120);
   const clampedTimeout = Number.isFinite(rawTimeout) ? Math.min(600, Math.max(10, rawTimeout)) : 120;
 
+  const rawIncludeActive = cfg.get<string>('includeActiveFile', 'selectionOnly');
+  const includeActiveFile: ExtensionConfig['includeActiveFile'] =
+    rawIncludeActive === 'selectionOnly' || rawIncludeActive === 'always' || rawIncludeActive === 'never'
+      ? rawIncludeActive
+      : 'selectionOnly';
+
   return {
     endpoint: validation.normalized,
     apiKey: storedKey || (validation.isLoopback ? 'ollama' : ''),
@@ -105,5 +111,6 @@ export async function getExtensionConfig(secrets: vscode.SecretStorage): Promise
     outputFormat: cfg.get<'markdown' | 'cursorrules' | 'claude-code' | 'aider'>('outputFormat', 'markdown'),
     autoClipboard: cfg.get<boolean>('autoClipboard', true),
     openSpecSplit: cfg.get<boolean>('openSpecSplit', true),
+    includeActiveFile,
   };
 }

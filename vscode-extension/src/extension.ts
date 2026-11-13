@@ -46,7 +46,7 @@ export function activate(context: vscode.ExtensionContext) {
       const fileName = path.basename(editor.document.fileName);
       initialPrompt = `Refactor selected code in ${fileName}: `;
     }
-    await runPreflightAudit(context.secrets, initialPrompt);
+    await runPreflightAudit(context.secrets, initialPrompt, true);
   });
   context.subscriptions.push(quickAuditCommand);
 
@@ -57,10 +57,112 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(configureCommand);
 }
 
+interface PromptInputOutcome {
+  prompt: string;
+  includeActiveFile: boolean;
+}
+
+async function showPromptInputWithContextToggle(
+  initialValue: string,
+  activeFilePolicy: 'selectionOnly' | 'always' | 'never',
+  forceIncludeActiveFile: boolean
+): Promise<PromptInputOutcome | undefined> {
+  const editor = vscode.window.activeTextEditor;
+  const hasEditor = Boolean(editor);
+  const hasSelection = Boolean(editor && !editor.selection.isEmpty);
+  const fileName = editor ? path.basename(editor.document.fileName) : '';
+
+  let includeActiveFile = false;
+  if (hasEditor) {
+    if (forceIncludeActiveFile || activeFilePolicy === 'always') {
+      includeActiveFile = true;
+    } else if (activeFilePolicy === 'selectionOnly') {
+      includeActiveFile = hasSelection;
+    } else {
+      includeActiveFile = false;
+    }
+  }
+
+  return new Promise<PromptInputOutcome | undefined>((resolve) => {
+    const inputBox = vscode.window.createInputBox();
+    inputBox.title = 'Agent Pre-Flight Auditor';
+    inputBox.placeholder = "Describe the feature or bugfix (e.g., 'Create a base Thymeleaf layout template')...";
+    inputBox.value = initialValue;
+    inputBox.ignoreFocusOut = true;
+
+    const refreshScopeUi = () => {
+      if (!hasEditor) {
+        inputBox.prompt = 'Describe the feature or bugfix before sending to your coding agent (workspace context)';
+        inputBox.buttons = [];
+        return;
+      }
+
+      if (includeActiveFile) {
+        const modeNote = hasSelection ? 'selected code' : 'cursor context';
+        inputBox.prompt = `Scope: Including "${fileName}" (${modeNote}) — click top-right icon to exclude`;
+        inputBox.buttons = [
+          {
+            iconPath: new vscode.ThemeIcon('file-code'),
+            tooltip: `Including active file (${fileName}). Click to switch to workspace-only.`
+          }
+        ];
+      } else {
+        inputBox.prompt = `Scope: Workspace-wide only (excluding "${fileName}") — click top-right icon to include`;
+        inputBox.buttons = [
+          {
+            iconPath: new vscode.ThemeIcon('root-folder'),
+            tooltip: `Workspace-only mode (${fileName} excluded). Click to include active file.`
+          }
+        ];
+      }
+    };
+
+    refreshScopeUi();
+
+    let settled = false;
+    const finish = (outcome: PromptInputOutcome | undefined) => {
+      if (settled) return;
+      settled = true;
+      disposables.forEach((d) => d.dispose());
+      inputBox.dispose();
+      resolve(outcome);
+    };
+
+    const disposables: vscode.Disposable[] = [
+      inputBox.onDidTriggerButton(() => {
+        includeActiveFile = !includeActiveFile;
+        refreshScopeUi();
+      }),
+      inputBox.onDidChangeValue((val) => {
+        if (inputBox.validationMessage && val.trim().length >= 3) {
+          inputBox.validationMessage = undefined;
+        }
+      }),
+      inputBox.onDidAccept(() => {
+        const trimmed = inputBox.value.trim();
+        if (trimmed.length < 3) {
+          inputBox.validationMessage = 'Please enter a task description with at least 3 characters.';
+          return;
+        }
+        finish({ prompt: trimmed, includeActiveFile });
+      }),
+      inputBox.onDidHide(() => {
+        finish(undefined);
+      })
+    ];
+
+    inputBox.show();
+  });
+}
+
 /**
  * Main execution flow for Pre-Flight Audit.
  */
-async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: string) {
+async function runPreflightAudit(
+  secrets: vscode.SecretStorage,
+  initialValue?: string,
+  forceIncludeActiveFile = false
+) {
   // Guard: Workspace Trust
   if (!vscode.workspace.isTrusted) {
     const trustAction = await vscode.window.showWarningMessage(
@@ -99,24 +201,18 @@ async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: s
     return;
   }
 
-  // Step A: Prompt InputBox
-  const prompt = await vscode.window.showInputBox({
-    title: 'Agent Pre-Flight Auditor',
-    prompt: 'Describe the feature or bugfix before sending to your coding agent',
-    placeHolder: "Describe the feature or bugfix (e.g., 'Add rate limiting to billing endpoint')...",
-    value: initialValue || '',
-    ignoreFocusOut: true,
-    validateInput: (text: string) => {
-      if (!text || text.trim().length < 3) {
-        return 'Please enter a task description with at least 3 characters.';
-      }
-      return null;
-    }
-  });
+  // Step A: Prompt InputBox with active-file context toggle
+  const promptOutcome = await showPromptInputWithContextToggle(
+    initialValue || '',
+    config.includeActiveFile,
+    forceIncludeActiveFile
+  );
 
-  if (!prompt || prompt.trim() === '') {
+  if (!promptOutcome) {
     return; // Cancelled
   }
+
+  const { prompt, includeActiveFile } = promptOutcome;
 
   // Step B & C: Context Extraction & LLM Interrogation with Progress UI & AbortController
   try {
@@ -133,8 +229,12 @@ async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: s
         });
 
         try {
-          progress.report({ message: 'Inspecting workspace & active document context...' });
-          const workspaceContext = await extractWorkspaceContext();
+          progress.report({
+            message: includeActiveFile
+              ? 'Inspecting workspace & active file context...'
+              : 'Inspecting workspace context (active file excluded)...'
+          });
+          const workspaceContext = await extractWorkspaceContext({ includeActiveFile });
 
           if (token.isCancellationRequested) {
             throw new Error('Pre-Flight audit was cancelled by user.');
@@ -152,12 +252,12 @@ async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: s
 
           logMessage(`--- Starting Pre-Flight Audit ---`);
           logMessage(
-            `Endpoint: ${config.endpoint} | Model: ${config.model} | MaxTokens: ${config.maxTokens} | ReasoningEffort: ${config.reasoningEffort} | Timeout: ${config.timeoutSeconds}s`
+            `Endpoint: ${config.endpoint} | Model: ${config.model} | MaxTokens: ${config.maxTokens} | ReasoningEffort: ${config.reasoningEffort} | Timeout: ${config.timeoutSeconds}s | IncludeActiveFile: ${includeActiveFile}`
           );
           logMessage(
             `Context: root=${workspaceContext.rootName}, manifest=${
               workspaceContext.manifest?.rawSummary || 'none detected'
-            }, activeDoc=${workspaceContext.activeDoc?.relativePath || 'none'} (${
+            }, activeDoc=${workspaceContext.activeDoc?.relativePath || 'excluded/none'} (${
               workspaceContext.activeDoc?.selectedCode?.length || 0
             } chars)`
           );

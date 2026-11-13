@@ -95,6 +95,10 @@ Return ONLY a single valid JSON object matching this schema (no markdown fences,
   ],
   "architectural_notes": [
     "Key invariant or constraint to enforce"
+  ],
+  "verification_criteria": [
+    "Concrete, task-specific check 1 (e.g. template renders cleanly or unit test passes)",
+    "Concrete, task-specific check 2"
   ]
 }
 
@@ -114,7 +118,13 @@ RULES FOR QUESTIONS:
       schema: {
         type: 'object',
         additionalProperties: false,
-        required: ['detected_assumptions', 'blast_radius_risks', 'questions', 'architectural_notes'],
+        required: [
+          'detected_assumptions',
+          'blast_radius_risks',
+          'questions',
+          'architectural_notes',
+          'verification_criteria'
+        ],
         properties: {
           detected_assumptions: {
             type: 'array',
@@ -141,6 +151,10 @@ RULES FOR QUESTIONS:
             }
           },
           architectural_notes: {
+            type: 'array',
+            items: { type: 'string' }
+          },
+          verification_criteria: {
             type: 'array',
             items: { type: 'string' }
           }
@@ -662,6 +676,14 @@ export function parseAndValidateAuditResult(rawContent: string, _originalPrompt:
         .slice(0, 6)
     : [];
 
+  const rawVerificationField = parsed.verification_criteria ?? parsed.acceptance_criteria;
+  const verification_criteria = Array.isArray(rawVerificationField)
+    ? rawVerificationField
+        .map((item: unknown) => sanitizeText(item, 400))
+        .filter((item: string | null): item is string => Boolean(item))
+        .slice(0, 6)
+    : [];
+
   // If the model returned a non-empty array of malformed question entries that all failed validation
   if (Array.isArray(rawQuestionsField) && rawQuestionsField.length > 0 && questions.length === 0) {
     return {
@@ -669,6 +691,7 @@ export function parseAndValidateAuditResult(rawContent: string, _originalPrompt:
       blast_radius_risks,
       questions: [],
       architectural_notes,
+      verification_criteria,
       usedFallback: true,
       fallbackReason: 'Questions returned by the model were missing valid question text or options.',
       rawResponsePreview: preview
@@ -680,6 +703,7 @@ export function parseAndValidateAuditResult(rawContent: string, _originalPrompt:
     blast_radius_risks,
     questions,
     architectural_notes,
+    verification_criteria,
     usedFallback: false
   };
 }

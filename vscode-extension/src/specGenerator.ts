@@ -119,14 +119,19 @@ function generateStandardMarkdown(
   lines.push('');
 
   lines.push(`## 5. 🧪 Verification & Acceptance Criteria`);
-  lines.push(`- [ ] Core functionality for "${summarizeTitle(prompt)}" is implemented cleanly.`);
-  if (context.manifest?.testFrameworks && context.manifest.testFrameworks.length > 0) {
-    lines.push(`- [ ] Tests run and pass via \`${context.manifest.testFrameworks[0]}\`.`);
+  if (auditResult.verification_criteria && auditResult.verification_criteria.length > 0) {
+    for (const check of auditResult.verification_criteria) {
+      lines.push(`- [ ] ${check}`);
+    }
   } else {
-    lines.push(`- [ ] Unit/integration tests cover happy path and edge-case failure modes.`);
+    lines.push(`- [ ] Core functionality for "${summarizeTitle(prompt)}" is implemented cleanly.`);
+    if (context.manifest?.testFrameworks && context.manifest.testFrameworks.length > 0) {
+      lines.push(`- [ ] Relevant automated tests pass via \`${context.manifest.testFrameworks[0]}\`.`);
+    } else {
+      lines.push(`- [ ] Automated or manual verification covers happy path and edge cases.`);
+    }
+    lines.push(`- [ ] Project builds, lints, and type-checks cleanly with zero regressions.`);
   }
-  lines.push(`- [ ] Error states return appropriate status codes and structured payloads (no unhandled rejections).`);
-  lines.push(`- [ ] Linting and type-checking pass with zero errors.`);
   lines.push('');
 
   lines.push(`## 6. 🤖 Autonomous Agent Directive`);
@@ -232,7 +237,11 @@ function generateAiderFormat(
 }
 
 function summarizeTitle(prompt: string): string {
-  const clean = prompt.replace(/[\n\r]+/g, ' ').trim();
+  let clean = prompt.replace(/[\n\r]+/g, ' ').trim();
+  clean = clean.replace(/^(?:please\s+|can you\s+|could you\s+|i want you to\s+|i need you to\s+|help me\s+)/i, '').trim();
+  if (clean.length > 0) {
+    clean = clean.charAt(0).toUpperCase() + clean.slice(1);
+  }
   if (clean.length <= 60) return clean;
   return clean.slice(0, 57) + '...';
 }
