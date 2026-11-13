@@ -1,0 +1,6 @@
+{
+  "name": "Agent Pre-Flight Auditor",
+  "description": "Production-ready VS Code extension and interactive workbench that audits raw prompts with workspace context & local LLMs to generate battle-tested specs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,149 @@
+{
+  "name": "agent-preflight",
+  "displayName": "Agent Pre-Flight Auditor",
+  "description": "Intercepts vague developer prompts, extracts active workspace context, audits assumptions via local LLMs, and asks high-leverage clarifying questions to produce battle-tested specs.",
+  "version": "1.0.0",
+  "publisher": "preflight-team",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "AI",
+    "Linters",
+    "Productivity"
+  ],
+  "keywords": [
+    "ai",
+    "cursor",
+    "claude",
+    "aider",
+    "prompt",
+    "preflight",
+    "auditor",
+    "staff-engineer",
+    "spec"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onCommand:agent-preflight.audit",
+    "onCommand:agent-preflight.quickAudit",
+    "onCommand:agent-preflight.configure"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Prompt auditing is disabled in untrusted workspaces to prevent unauthorized file access or exfiltration."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "agent-preflight.audit",
+        "title": "Agent Pre-Flight: Audit Task Prompt",
+        "category": "Agent Pre-Flight",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "agent-preflight.quickAudit",
+        "title": "Agent Pre-Flight: Audit Selected Code",
+        "category": "Agent Pre-Flight",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "agent-preflight.configure",
+        "title": "Agent Pre-Flight: Configure Local LLM Endpoint",
+        "category": "Agent Pre-Flight",
+        "icon": "$(gear)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "agent-preflight.audit",
+        "key": "ctrl+alt+p",
+        "mac": "cmd+alt+p"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "agent-preflight.audit"
+        },
+        {
+          "command": "agent-preflight.quickAudit",
+          "when": "editorHasSelection"
+        },
+        {
+          "command": "agent-preflight.configure"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "agent-preflight.quickAudit",
+          "when": "editorHasSelection",
+          "group": "7_modification"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Agent Pre-Flight Auditor",
+      "properties": {
+        "agentPreflight.endpoint": {
+          "type": "string",
+          "scope": "application",
+          "default": "http://localhost:11434/v1",
+          "description": "OpenAI-compatible LLM endpoint (HTTPS required for remote hosts; HTTP allowed only for localhost/127.0.0.1)."
+        },
+        "agentPreflight.model": {
+          "type": "string",
+          "scope": "application",
+          "default": "qwen2.5-coder:latest",
+          "description": "LLM model name (e.g. qwen2.5-coder:latest, llama3.1:8b, mistral, deepseek-coder)."
+        },
+        "agentPreflight.temperature": {
+          "type": "number",
+          "scope": "application",
+          "default": 0.2,
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Sampling temperature for the Staff Engineer auditor."
+        },
+        "agentPreflight.outputFormat": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["markdown", "cursorrules", "claude-code", "aider"],
+          "default": "markdown",
+          "description": "Default formatting style for the generated prompt spec."
+        },
+        "agentPreflight.autoClipboard": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Automatically copy the completed spec to the system clipboard."
+        },
+        "agentPreflight.openSpecSplit": {
+          "type": "boolean",
+          "scope": "application",
+          "default": true,
+          "description": "Open the generated spec in a side-by-side editor tab upon completion."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run package",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "esbuild ./src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --minify"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.3.0"
+  },
+  "dependencies": {
+    "openai": "^4.86.0"
+  }
+}
