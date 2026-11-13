@@ -11,8 +11,19 @@ import {
 } from './config';
 
 let statusBarItem: vscode.StatusBarItem;
+let outputChannel: vscode.OutputChannel;
+
+function logMessage(message: string) {
+  if (!outputChannel) return;
+  const timestamp = new Date().toISOString();
+  outputChannel.appendLine(`[${timestamp}] ${message}`);
+}
 
 export function activate(context: vscode.ExtensionContext) {
+  // 0. Output Channel for diagnostics & transparency
+  outputChannel = vscode.window.createOutputChannel('Agent Pre-Flight');
+  context.subscriptions.push(outputChannel);
+
   // 1. Status Bar Item
   statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusBarItem.command = 'agent-preflight.audit';
@@ -139,11 +150,22 @@ async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: s
             message: `Querying Staff Engineer auditor (${config.model} @ ${endpointCheck.hostname}, timeout ${config.timeoutSeconds}s)...`
           });
 
+          logMessage(`--- Starting Pre-Flight Audit ---`);
+          logMessage(`Endpoint: ${config.endpoint} | Model: ${config.model} | Timeout: ${config.timeoutSeconds}s`);
+          logMessage(
+            `Context: root=${workspaceContext.rootName}, manifest=${
+              workspaceContext.manifest?.rawSummary || 'none detected'
+            }, activeDoc=${workspaceContext.activeDoc?.relativePath || 'none'} (${
+              workspaceContext.activeDoc?.selectedCode?.length || 0
+            } chars)`
+          );
+
           const result = await interrogatePrompt(
             prompt.trim(),
             workspaceContext,
             config,
-            abortController.signal
+            abortController.signal,
+            (msg) => logMessage(msg)
           );
           return { workspaceContext, result };
         } finally {
@@ -154,8 +176,40 @@ async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: s
 
     const { workspaceContext, result } = auditResult;
 
-    // Step D: Native QuickPick Questionnaire
-    const clarifications = await promptClarifyingQuestions(result.questions);
+    let clarifications: Record<string, { question: string; answer: string }> | undefined;
+
+    if (result.usedFallback) {
+      logMessage(`AUDIT PARSE WARNING: ${result.fallbackReason || 'Unknown parse failure'}`);
+      if (result.rawResponsePreview) {
+        logMessage(`Unparsed response preview:\n${result.rawResponsePreview}`);
+      }
+
+      const fallbackChoice = await vscode.window.showWarningMessage(
+        `Model "${config.model}" did not return structured clarifying questions (${result.fallbackReason || 'invalid JSON output'}). Check the 'Agent Pre-Flight' Output log to inspect the raw response.`,
+        'Show Output Log',
+        'Generate Spec Anyway',
+        'Cancel'
+      );
+
+      if (fallbackChoice === 'Show Output Log') {
+        outputChannel?.show(true);
+        return;
+      }
+      if (fallbackChoice !== 'Generate Spec Anyway') {
+        return;
+      }
+      clarifications = {};
+    } else if (result.questions.length === 0) {
+      logMessage('Audit returned 0 clarifying questions (no ambiguities detected). Skipping QuickPick.');
+      vscode.window.showInformationMessage(
+        'Pre-Flight Audit: No architectural ambiguities detected. Generating spec from workspace context...'
+      );
+      clarifications = {};
+    } else {
+      logMessage(`Audit generated ${result.questions.length} clarifying question(s). Opening QuickPick...`);
+      // Step D: Native QuickPick Questionnaire
+      clarifications = await promptClarifyingQuestions(result.questions);
+    }
 
     if (!clarifications) {
       vscode.window.showInformationMessage('Pre-Flight audit cancelled.');
@@ -198,17 +252,20 @@ async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: s
     }
   } catch (error: any) {
     const errMsg = sanitizeErrorMessage(error);
+    logMessage(`ERROR: ${errMsg}`);
     const action = await vscode.window.showErrorMessage(
       `Pre-Flight Auditor failed: ${errMsg}`,
       'Check Endpoint Settings',
       'Open Extension Settings',
-      'Dismiss'
+      'Show Output Log'
     );
 
     if (action === 'Check Endpoint Settings') {
       await configureEndpoint(secrets);
     } else if (action === 'Open Extension Settings') {
       await vscode.commands.executeCommand('workbench.action.openSettings', 'agentPreflight');
+    } else if (action === 'Show Output Log') {
+      outputChannel?.show(true);
     }
   }
 }
@@ -319,5 +376,8 @@ function sanitizeErrorMessage(error: unknown): string {
 export function deactivate() {
   if (statusBarItem) {
     statusBarItem.dispose();
+  }
+  if (outputChannel) {
+    outputChannel.dispose();
   }
 }

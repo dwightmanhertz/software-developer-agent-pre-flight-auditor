@@ -42,6 +42,9 @@ export interface AuditResult {
   blast_radius_risks: string[];
   questions: AuditorQuestion[];
   architectural_notes?: string[];
+  usedFallback?: boolean;
+  fallbackReason?: string;
+  rawResponsePreview?: string;
 }
 
 export interface UserClarifications {

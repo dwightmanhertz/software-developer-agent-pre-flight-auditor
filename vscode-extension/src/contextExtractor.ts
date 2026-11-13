@@ -245,7 +245,75 @@ async function extractProjectManifest(rootFolder?: vscode.WorkspaceFolder): Prom
     };
   } catch {}
 
+  // Check pom.xml (Java / Maven)
+  try {
+    const pomUri = vscode.Uri.joinPath(rootUri, 'pom.xml');
+    const contentBytes = await vscode.workspace.fs.readFile(pomUri);
+    const text = new TextDecoder().decode(contentBytes);
+    return parseJavaManifest('pom.xml', text, 'Maven');
+  } catch {}
+
+  // Check build.gradle / build.gradle.kts (Java / Kotlin / Gradle)
+  for (const gradleFile of ['build.gradle.kts', 'build.gradle']) {
+    try {
+      const gradleUri = vscode.Uri.joinPath(rootUri, gradleFile);
+      const contentBytes = await vscode.workspace.fs.readFile(gradleUri);
+      const text = new TextDecoder().decode(contentBytes);
+      return parseJavaManifest(gradleFile, text, 'Gradle');
+    } catch {}
+  }
+
   return undefined;
+}
+
+function parseJavaManifest(
+  manifestPath: string,
+  text: string,
+  buildTool: 'Maven' | 'Gradle'
+): ProjectManifestInfo {
+  const lower = text.toLowerCase();
+  const frameworks: string[] = [];
+  const testFrameworks: string[] = [];
+  const keyDependencies: string[] = [];
+
+  if (lower.includes('spring-boot')) frameworks.push('Spring Boot');
+  if (lower.includes('spring-webmvc') || lower.includes('spring-boot-starter-web')) frameworks.push('Spring Web MVC');
+  if (lower.includes('spring-webflux') || lower.includes('starter-webflux')) frameworks.push('Spring WebFlux');
+  if (lower.includes('thymeleaf')) {
+    frameworks.push('Thymeleaf');
+    keyDependencies.push('thymeleaf');
+  }
+  if (lower.includes('thymeleaf-layout-dialect')) keyDependencies.push('thymeleaf-layout-dialect');
+  if (lower.includes('spring-security') || lower.includes('starter-security')) {
+    frameworks.push('Spring Security');
+    keyDependencies.push('spring-security');
+  }
+  if (lower.includes('spring-data-jpa') || lower.includes('hibernate')) {
+    frameworks.push('Spring Data JPA');
+    keyDependencies.push('spring-data-jpa');
+  }
+  if (lower.includes('lombok')) keyDependencies.push('lombok');
+  if (lower.includes('mapstruct')) keyDependencies.push('mapstruct');
+  if (lower.includes('flyway')) keyDependencies.push('flyway');
+  if (lower.includes('liquibase')) keyDependencies.push('liquibase');
+  if (lower.includes('starter-validation') || lower.includes('jakarta.validation')) keyDependencies.push('bean-validation');
+  if (lower.includes('htmx')) keyDependencies.push('htmx');
+
+  if (lower.includes('junit') || lower.includes('spring-boot-starter-test')) testFrameworks.push('JUnit 5');
+  if (lower.includes('mockito')) testFrameworks.push('Mockito');
+  if (lower.includes('spock')) testFrameworks.push('Spock');
+  if (testFrameworks.length === 0) {
+    testFrameworks.push(buildTool === 'Maven' ? 'mvn test' : 'gradle test');
+  }
+
+  return {
+    type: 'java',
+    manifestPath,
+    frameworks: frameworks.length > 0 ? frameworks : [`Java (${buildTool})`],
+    testFrameworks,
+    keyDependencies: keyDependencies.length > 0 ? keyDependencies : [buildTool.toLowerCase()],
+    rawSummary: `Java (${buildTool}) with ${manifestPath} (${frameworks.join(', ') || 'standard'})`
+  };
 }
 
 async function extractShallowTree(rootFolder?: vscode.WorkspaceFolder): Promise<string[]> {
