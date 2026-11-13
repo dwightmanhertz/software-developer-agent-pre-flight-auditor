@@ -10,6 +10,8 @@ import typesTsRaw from '../../vscode-extension/src/types.ts?raw';
 import configTsRaw from '../../vscode-extension/src/config.ts?raw';
 import tsconfigJsonRaw from '../../vscode-extension/tsconfig.json?raw';
 import readmeMdRaw from '../../vscode-extension/README.md?raw';
+import licenseRaw from '../../vscode-extension/LICENSE?raw';
+import iconPngUrl from '../../vscode-extension/icon.png';
 
 export interface ExtensionFileEntry {
   path: string;
@@ -79,6 +81,12 @@ export const EXTENSION_SOURCE_FILES: ExtensionFileEntry[] = [
     description: 'Extension documentation, keybindings, security model, and installation guide',
     content: readmeMdRaw,
   },
+  {
+    path: 'LICENSE',
+    language: 'plaintext',
+    description: 'MIT License for the VS Code extension',
+    content: licenseRaw,
+  },
 ];
 
 export async function downloadExtensionZip(): Promise<void> {
@@ -87,6 +95,15 @@ export async function downloadExtensionZip(): Promise<void> {
   EXTENSION_SOURCE_FILES.forEach((file) => {
     zip.file(file.path, file.content);
   });
+
+  try {
+    const iconResp = await fetch(iconPngUrl);
+    if (iconResp.ok) {
+      zip.file('icon.png', await iconResp.arrayBuffer());
+    }
+  } catch {
+    // Non-fatal if icon asset fetch fails
+  }
 
   const blob = await zip.generateAsync({ type: 'blob' });
   const url = URL.createObjectURL(blob);

@@ -4,6 +4,11 @@
   "description": "Intercepts vague developer prompts, extracts active workspace context, audits assumptions via local LLMs, and asks high-leverage clarifying questions to produce battle-tested specs.",
   "version": "1.0.0",
   "publisher": "preflight-team",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dwightmanhertz/software-developer-agent-pre-flight-auditor.git"
+  },
   "icon": "icon.png",
   "engines": {
     "vscode": "^1.85.0"
