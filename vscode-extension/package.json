@@ -112,6 +112,14 @@
           "maximum": 1,
           "description": "Sampling temperature for the Staff Engineer auditor."
         },
+        "agentPreflight.timeoutSeconds": {
+          "type": "number",
+          "scope": "application",
+          "default": 120,
+          "minimum": 10,
+          "maximum": 600,
+          "description": "Request timeout in seconds for the LLM auditor (increase for large local models on cold start)."
+        },
         "agentPreflight.outputFormat": {
           "type": "string",
           "scope": "application",

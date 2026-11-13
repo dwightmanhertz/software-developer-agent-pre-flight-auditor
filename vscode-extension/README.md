@@ -67,6 +67,7 @@ The coding agent makes arbitrary assumptions, hallucinating an in-memory map or 
 | `agentPreflight.endpoint` | `http://localhost:11434/v1` | Application-scoped OpenAI-compatible endpoint (HTTPS required for non-localhost) |
 | `agentPreflight.model` | `qwen2.5-coder:latest` | Local LLM model identifier |
 | `agentPreflight.temperature` | `0.2` | Sampling temperature for strict engineering analysis |
+| `agentPreflight.timeoutSeconds` | `120` | Request timeout in seconds (increase for large local models on cold start) |
 | `agentPreflight.outputFormat` | `markdown` | Spec style: `markdown`, `cursorrules`, `claude-code`, or `aider` |
 | `agentPreflight.autoClipboard` | `true` | Automatically copy completed spec to clipboard |
 | `agentPreflight.openSpecSplit` | `true` | Open generated spec side-by-side in editor |

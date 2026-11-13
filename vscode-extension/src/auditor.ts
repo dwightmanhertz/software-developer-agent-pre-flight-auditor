@@ -39,13 +39,16 @@ export async function interrogatePrompt(
     throw new Error(validation.error || 'Invalid LLM endpoint configuration.');
   }
 
-  const client = new OpenAI({
-    baseURL: validation.normalized,
-    apiKey: config.apiKey || (validation.isLoopback ? 'ollama' : ''),
-    dangerouslyAllowBrowser: false,
-    timeout: 30000,
-    maxRetries: 1,
-  });
+  const createClient = (baseURL: string) =>
+    new OpenAI({
+      baseURL,
+      apiKey: config.apiKey || (validation.isLoopback ? 'ollama' : ''),
+      dangerouslyAllowBrowser: false,
+      timeout: config.timeoutSeconds * 1000,
+      maxRetries: 0,
+    });
+
+  let client = createClient(validation.normalized);
 
   const systemPrompt = `You are a Principal Software Engineer and System Architect conducting a "Pre-Flight Audit" for an autonomous coding agent (Cursor, Claude Code, Aider, DeepSeek).
 
@@ -93,30 +96,81 @@ RULES FOR QUESTIONS:
 
   const userContextPayload = buildAuditPayload(prompt, context);
 
-  try {
-    const response = await client.chat.completions.create(
-      {
-        model: config.model,
-        temperature: config.temperature,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userContextPayload }
-        ],
-        response_format: { type: 'json_object' }
-      },
-      { signal }
-    );
+  const runCompletion = async (activeClient: OpenAI) => {
+    try {
+      const response = await activeClient.chat.completions.create(
+        {
+          model: config.model,
+          temperature: config.temperature,
+          max_tokens: 1200,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userContextPayload }
+          ],
+          response_format: { type: 'json_object' }
+        },
+        { signal }
+      );
 
-    const rawContent = response.choices[0]?.message?.content || '{}';
-    return parseAndValidateAuditResult(rawContent, prompt);
+      const rawContent = response.choices[0]?.message?.content || '{}';
+      return parseAndValidateAuditResult(rawContent, prompt);
+    } catch (error: any) {
+      if (signal?.aborted) {
+        throw new Error('Pre-Flight audit was cancelled.');
+      }
+      // If json_object mode failed, attempt standard completion retry
+      if (error?.message?.includes('response_format') || error?.message?.includes('json_object')) {
+        return fallbackCompletionWithoutFormat(activeClient, systemPrompt, userContextPayload, config, prompt, signal);
+      }
+      throw error;
+    }
+  };
+
+  try {
+    return await runCompletion(client);
   } catch (error: any) {
     if (signal?.aborted) {
       throw new Error('Pre-Flight audit was cancelled.');
     }
-    // If json_object mode failed, attempt standard completion retry
-    if (error?.message?.includes('response_format') || error?.message?.includes('json_object')) {
-      return fallbackCompletionWithoutFormat(client, systemPrompt, userContextPayload, config, prompt, signal);
+
+    const msg = String(error?.message || '');
+    const isTimeout = error?.name === 'APIConnectionTimeoutError' || /timed?\s*out/i.test(msg);
+    const isConnError = error?.name === 'APIConnectionError' || /ECONNREFUSED|ENOTFOUND|fetch failed|Connection error/i.test(msg);
+
+    // Node/Electron often resolves "localhost" to IPv6 (::1), while Ollama/llama-server may bind only to 127.0.0.1
+    if (isConnError && validation.hostname?.toLowerCase() === 'localhost') {
+      try {
+        const ipv4Url = validation.normalized.replace('://localhost', '://127.0.0.1');
+        client = createClient(ipv4Url);
+        return await runCompletion(client);
+      } catch (retryErr: any) {
+        if (signal?.aborted) {
+          throw new Error('Pre-Flight audit was cancelled.');
+        }
+        const retryMsg = String(retryErr?.message || '');
+        if (retryErr?.name === 'APIConnectionTimeoutError' || /timed?\s*out/i.test(retryMsg)) {
+          throw new Error(
+            `Request timed out after ${config.timeoutSeconds}s waiting for "${config.model}" at ${validation.normalized}. If cold-loading a large local model, increase "agentPreflight.timeoutSeconds" in Settings.`
+          );
+        }
+        throw new Error(
+          `Could not connect to ${validation.normalized}. Verify Ollama/llama-server is running and model "${config.model}" is installed.`
+        );
+      }
     }
+
+    if (isTimeout) {
+      throw new Error(
+        `Request timed out after ${config.timeoutSeconds}s waiting for "${config.model}" at ${validation.normalized}. If cold-loading a large local model, increase "agentPreflight.timeoutSeconds" in Settings.`
+      );
+    }
+
+    if (isConnError) {
+      throw new Error(
+        `Could not connect to ${validation.normalized}. Verify your LLM server is running and model "${config.model}" is available.`
+      );
+    }
+
     throw error;
   }
 }
@@ -180,6 +234,7 @@ async function fallbackCompletionWithoutFormat(
     {
       model: config.model,
       temperature: config.temperature,
+      max_tokens: 1200,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPayload }

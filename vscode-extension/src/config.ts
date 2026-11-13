@@ -84,12 +84,15 @@ export async function getExtensionConfig(secrets: vscode.SecretStorage): Promise
   const storedKey = await secrets.get(API_KEY_SECRET_STORAGE_KEY);
   const rawTemp = cfg.get<number>('temperature', 0.2);
   const clampedTemp = Number.isFinite(rawTemp) ? Math.min(1, Math.max(0, rawTemp)) : 0.2;
+  const rawTimeout = cfg.get<number>('timeoutSeconds', 120);
+  const clampedTimeout = Number.isFinite(rawTimeout) ? Math.min(600, Math.max(10, rawTimeout)) : 120;
 
   return {
     endpoint: validation.normalized,
     apiKey: storedKey || (validation.isLoopback ? 'ollama' : ''),
     model: cfg.get<string>('model', 'qwen2.5-coder:latest'),
     temperature: clampedTemp,
+    timeoutSeconds: clampedTimeout,
     outputFormat: cfg.get<'markdown' | 'cursorrules' | 'claude-code' | 'aider'>('outputFormat', 'markdown'),
     autoClipboard: cfg.get<boolean>('autoClipboard', true),
     openSpecSplit: cfg.get<boolean>('openSpecSplit', true),

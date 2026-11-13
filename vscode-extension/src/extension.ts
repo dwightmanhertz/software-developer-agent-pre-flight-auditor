@@ -136,7 +136,7 @@ async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: s
           }
 
           progress.report({
-            message: `Querying Staff Engineer auditor (${config.model} @ ${endpointCheck.hostname})...`
+            message: `Querying Staff Engineer auditor (${config.model} @ ${endpointCheck.hostname}, timeout ${config.timeoutSeconds}s)...`
           });
 
           const result = await interrogatePrompt(
@@ -201,11 +201,14 @@ async function runPreflightAudit(secrets: vscode.SecretStorage, initialValue?: s
     const action = await vscode.window.showErrorMessage(
       `Pre-Flight Auditor failed: ${errMsg}`,
       'Check Endpoint Settings',
+      'Open Extension Settings',
       'Dismiss'
     );
 
     if (action === 'Check Endpoint Settings') {
       await configureEndpoint(secrets);
+    } else if (action === 'Open Extension Settings') {
+      await vscode.commands.executeCommand('workbench.action.openSettings', 'agentPreflight');
     }
   }
 }

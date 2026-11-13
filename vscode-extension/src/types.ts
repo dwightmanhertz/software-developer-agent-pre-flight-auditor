@@ -56,6 +56,7 @@ export interface ExtensionConfig {
   apiKey: string;
   model: string;
   temperature: number;
+  timeoutSeconds: number;
   outputFormat: 'markdown' | 'cursorrules' | 'claude-code' | 'aider';
   autoClipboard: boolean;
   openSpecSplit: boolean;
