@@ -75,21 +75,43 @@ The coding agent makes arbitrary assumptions, hallucinating an in-memory map or 
 
 ---
 
-## 📦 Local Installation & Development
+## 📦 Installation & Setup (Terminal)
 
-### 1. Run in Extension Development Host
+### 1. Package & Install from the Terminal *(Recommended)*
+```bash
+cd vscode-extension
+
+# Install dependencies and bundle into agent-preflight-1.0.0.vsix
+npm install
+npx @vscode/vsce package
+
+# Install into VS Code
+code --install-extension agent-preflight-1.0.0.vsix
+
+# Or install into Cursor
+cursor --install-extension agent-preflight-1.0.0.vsix
+
+# Verify installation
+code --list-extensions | grep agent-preflight
+```
+
+> **macOS tip:** If `code` is not in your `PATH`, open VS Code, press `Cmd+Shift+P`, and run **`Shell Command: Install 'code' command in PATH`**.
+
+### 2. Start Your Local LLM (Ollama Default)
+By default, the extension queries `http://localhost:11434/v1` with `qwen2.5-coder:latest` (no API key required):
+```bash
+ollama pull qwen2.5-coder:latest
+ollama serve
+```
+To use LM Studio, OpenAI, or another HTTPS OpenAI-compatible endpoint, run **`Agent Pre-Flight: Configure Local LLM Endpoint`** from the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`).
+
+### 3. Run in Extension Development Host (`F5`)
 ```bash
 cd vscode-extension
 npm install
 npm run compile
-# Press F5 in VS Code to launch the Extension Development Host
-```
-
-### 2. Package into a `.vsix`
-```bash
-npm install -g @vscode/vsce
-vsce package
-code --install-extension agent-preflight-1.0.0.vsix
+code .
+# Press F5 in VS Code to launch a sandboxed Extension Development Host window
 ```
 
 ---
