@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { extractWorkspaceContext } from './contextExtractor';
+import { extractWorkspaceContext, redactSecrets } from './contextExtractor';
 import { interrogatePrompt } from './auditor';
 import { promptClarifyingQuestions } from './quickPickHandler';
 import { generateSpec } from './specGenerator';
@@ -472,8 +472,7 @@ async function configureEndpoint(secrets: vscode.SecretStorage) {
 
 function sanitizeErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
-  // Strip any bearer tokens or URL credentials if present in error strings
-  return raw
+  return redactSecrets(raw)
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
     .replace(/(https?:\/\/)[^@\s/]+@/gi, '$1[REDACTED]@')
     .slice(0, 300);

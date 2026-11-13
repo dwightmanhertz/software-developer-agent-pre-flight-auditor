@@ -23,6 +23,20 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
+function sanitizeMarkdownText(value: string): string {
+  return value
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\]\(\s*(?:command|javascript|vbscript|data):[^)]*\)/gi, ']([blocked-unsafe-uri])')
+    .trim();
+}
+
+function sanitizeAiderInline(value: string): string {
+  return value
+    .replace(/[\r\n]+/g, ' ')
+    .trim()
+    .replace(/^\/+/, '');
+}
+
 /**
  * Generates an airtight, production-ready Markdown spec ready to be fed directly
  * into autonomous coding agents (Cursor, Claude Code, Aider, Windsurf).
@@ -94,8 +108,8 @@ function generateStandardMarkdown(
   if (decisionKeys.length > 0) {
     for (const key of decisionKeys) {
       const item = clarifications[key];
-      lines.push(`- **${item.question}**`);
-      lines.push(`  → **Decision:** \`${item.answer}\``);
+      lines.push(`- **${sanitizeMarkdownText(item.question)}**`);
+      lines.push(`  → **Decision:** \`${sanitizeMarkdownText(item.answer)}\``);
     }
   } else {
     lines.push(`- Standard idiomatic defaults confirmed.`);
@@ -106,12 +120,12 @@ function generateStandardMarkdown(
   lines.push(`*The agent MUST adhere to these constraints without regression:*`);
   if (auditResult.blast_radius_risks.length > 0) {
     for (const risk of auditResult.blast_radius_risks) {
-      lines.push(`- ⚠️ **Protected Boundary:** ${risk}`);
+      lines.push(`- ⚠️ **Protected Boundary:** ${sanitizeMarkdownText(risk)}`);
     }
   }
   if (auditResult.detected_assumptions.length > 0) {
     for (const assumption of auditResult.detected_assumptions) {
-      lines.push(`- 📌 **Audited Assumption:** ${assumption}`);
+      lines.push(`- 📌 **Audited Assumption:** ${sanitizeMarkdownText(assumption)}`);
     }
   }
   lines.push('- Do NOT introduce breaking changes to public exports or API routes unless explicitly requested.');
@@ -121,7 +135,7 @@ function generateStandardMarkdown(
   lines.push(`## 5. 🧪 Verification & Acceptance Criteria`);
   if (auditResult.verification_criteria && auditResult.verification_criteria.length > 0) {
     for (const check of auditResult.verification_criteria) {
-      lines.push(`- [ ] ${check}`);
+      lines.push(`- [ ] ${sanitizeMarkdownText(check)}`);
     }
   } else {
     lines.push(`- [ ] Core functionality for "${summarizeTitle(prompt)}" is implemented cleanly.`);
@@ -222,16 +236,19 @@ function generateAiderFormat(
 ): string {
   const lines: string[] = [];
   if (context.activeDoc?.relativePath) {
-    lines.push(`/add ${context.activeDoc.relativePath.replace(/[\r\n]+/g, '')}\n`);
+    const safePath = context.activeDoc.relativePath.replace(/[\r\n\0]+/g, '').trim();
+    if (safePath) {
+      lines.push(`/add ${safePath}\n`);
+    }
   }
-  lines.push(`Task: ${prompt}\n`);
+  lines.push(`Task: ${sanitizeAiderInline(prompt)}\n`);
   lines.push(`Architectural Constraints:`);
   Object.values(clarifications).forEach(c => {
-    lines.push(`- ${c.question}: ${c.answer}`);
+    lines.push(`- ${sanitizeAiderInline(c.question)}: ${sanitizeAiderInline(c.answer)}`);
   });
   lines.push(`\nDo not break:`);
   auditResult.blast_radius_risks.forEach(risk => {
-    lines.push(`- ${risk}`);
+    lines.push(`- ${sanitizeAiderInline(risk)}`);
   });
   return lines.join('\n');
 }

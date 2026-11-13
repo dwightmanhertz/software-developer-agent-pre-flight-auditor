@@ -4,10 +4,12 @@ import { WorkspaceContext, ActiveDocumentContext, ProjectManifestInfo } from './
 
 const SENSITIVE_PATH_PATTERNS: RegExp[] = [
   /(?:^|[\\/])\.env(?:\.[^\\/]+)?$/i,
-  /\.(?:pem|key|p12|pfx|crt|cer|der|jks|keystore)$/i,
+  /\.(?:pem|key|p8|p12|pfx|crt|cer|der|jks|keystore|gpg)$/i,
   /(?:^|[\\/])(?:id_rsa|id_dsa|id_ecdsa|id_ed25519)(?:\.pub)?$/i,
-  /(?:^|[\\/])\.(?:npmrc|pypirc|netrc|dockercfg|git-credentials)$/i,
-  /(?:^|[\\/])(?:secrets?|credentials?|service[-_]?account)[^\\/]*\.(?:json|ya?ml|toml|ini|conf|txt)$/i,
+  /(?:^|[\\/])\.(?:npmrc|pypirc|netrc|dockercfg|git-credentials|htpasswd)$/i,
+  /(?:^|[\\/])(?:kubeconfig|terraform\.tfvars(?:\.json)?|.*\.tfvars(?:\.json)?)$/i,
+  /(?:^|[\\/])application-(?:prod|production|staging|secret|secrets|local)\.(?:properties|ya?ml)$/i,
+  /(?:^|[\\/])(?:secrets?|credentials?|service[-_]?account)[^\\/]*\.(?:json|ya?ml|toml|ini|conf|txt|properties)$/i,
 ];
 
 export function isSensitiveDocument(document: vscode.TextDocument): boolean {
@@ -18,18 +20,35 @@ export function isSensitiveDocument(document: vscode.TextDocument): boolean {
   return SENSITIVE_PATH_PATTERNS.some((pattern) => pattern.test(fsPath));
 }
 
+const NON_SECRET_PLACEHOLDER_RE = /^(?:string|number|boolean|unknown|any|null|undefined|true|false|void|object|Secret|\[REDACTED.*\]|\$\{[^}]+\}|<[^>]+>|process\.env\.|System\.getenv)/i;
+
 export function redactSecrets(input: string): string {
   return input
     // Private key blocks
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
     // Known provider token prefixes
-    .replace(/\b(?:sk-proj-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|xox[baprs]-[0-9A-Za-z-]{10,})\b/g, '[REDACTED_TOKEN]')
+    .replace(
+      /\b(?:sk-proj-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{20,}|SG\.[A-Za-z0-9_-]{20,}|whsec_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|xox[baprs]-[0-9A-Za-z-]{10,})\b/g,
+      '[REDACTED_TOKEN]'
+    )
     // Bearer tokens
     .replace(/(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, '$1[REDACTED_TOKEN]')
-    // Common key=value or key: value secret assignments
+    // Embedded credentials in URLs / database connection strings
+    .replace(/((?:[a-zA-Z][a-zA-Z0-9+.-]*:)*\/\/[^:\s/@"']+:)(?!\[REDACTED)([^@\s/"']{2,})(@)/g, '$1[REDACTED]$3')
+    // Quoted key=value or key: value secret assignments
     .replace(
-      /((?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|webhook[_-]?secret|database_url)\s*[:=]\s*)(["'`])[^"'`\r\n]{4,}\2/gi,
+      /((?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|webhook[_-]?secret|jwt[_-]?secret|encryption[_-]?key|signing[_-]?key|database_url)\s*[:=]\s*)(["'`])[^"'`\r\n]{4,}\2/gi,
       '$1$2[REDACTED]$2'
+    )
+    // Unquoted key=value or key: value secret assignments (e.g. .properties, .env, YAML)
+    .replace(
+      /(\b(?:[a-zA-Z0-9_.-]*\.)?(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|webhook[_-]?secret|jwt[_-]?secret|encryption[_-]?key|signing[_-]?key|database_url)\s*[:=]\s*)([^\s"'`#,;{}\r\n]{4,})/gi,
+      (full, prefix: string, value: string) => {
+        if (NON_SECRET_PLACEHOLDER_RE.test(value)) {
+          return full;
+        }
+        return `${prefix}[REDACTED]`;
+      }
     );
 }
 

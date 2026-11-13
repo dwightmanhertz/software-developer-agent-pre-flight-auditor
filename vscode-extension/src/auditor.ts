@@ -47,6 +47,13 @@ export async function interrogatePrompt(
     throw new Error(validation.error || 'Invalid LLM endpoint configuration.');
   }
 
+  const noRedirectFetch: typeof fetch = (input, init) => {
+    return fetch(input, {
+      ...(init || {}),
+      redirect: 'error',
+    });
+  };
+
   const createClient = (baseURL: string) =>
     new OpenAI({
       baseURL,
@@ -54,6 +61,7 @@ export async function interrogatePrompt(
       dangerouslyAllowBrowser: false,
       timeout: config.timeoutSeconds * 1000,
       maxRetries: 0,
+      fetch: noRedirectFetch,
     });
 
   let client = createClient(validation.normalized);
@@ -389,6 +397,10 @@ RULES FOR QUESTIONS:
   }
 }
 
+function escapeUntrustedBoundary(value: string): string {
+  return value.replace(/<\/?\s*UNTRUSTED_WORKSPACE_DATA\s*>/gi, '[REDACTED_BOUNDARY_TAG]');
+}
+
 /**
  * Builds the comprehensive prompt payload including workspace telemetry.
  */
@@ -398,34 +410,37 @@ function buildAuditPayload(prompt: string, context: WorkspaceContext): string {
   parts.push(`## DEVELOPER RAW PROMPT:\n"${prompt}"\n`);
   parts.push(`<UNTRUSTED_WORKSPACE_DATA>`);
   parts.push(`## WORKSPACE CONTEXT:`);
-  parts.push(`- Project Root: ${context.rootName}`);
+  parts.push(`- Project Root: ${escapeUntrustedBoundary(context.rootName)}`);
 
   if (context.manifest) {
-    parts.push(`- Ecosystem: ${context.manifest.type}`);
-    parts.push(`- Manifest: ${context.manifest.manifestPath}`);
-    parts.push(`- Frameworks: ${context.manifest.frameworks.join(', ') || 'None'}`);
-    parts.push(`- Test Runner: ${context.manifest.testFrameworks.join(', ')}`);
-    parts.push(`- Key Dependencies: ${context.manifest.keyDependencies.join(', ')}`);
+    parts.push(`- Ecosystem: ${escapeUntrustedBoundary(context.manifest.type)}`);
+    parts.push(`- Manifest: ${escapeUntrustedBoundary(context.manifest.manifestPath)}`);
+    parts.push(`- Frameworks: ${escapeUntrustedBoundary(context.manifest.frameworks.join(', ') || 'None')}`);
+    parts.push(`- Test Runner: ${escapeUntrustedBoundary(context.manifest.testFrameworks.join(', '))}`);
+    parts.push(`- Key Dependencies: ${escapeUntrustedBoundary(context.manifest.keyDependencies.join(', '))}`);
   }
 
   if (context.gitBranch) {
-    parts.push(`- Git Branch: ${context.gitBranch}`);
+    parts.push(`- Git Branch: ${escapeUntrustedBoundary(context.gitBranch)}`);
   }
 
   if (context.shallowDirectoryTree.length > 0) {
-    parts.push(`- Workspace Structure: ${context.shallowDirectoryTree.join(', ')}`);
+    parts.push(`- Workspace Structure: ${escapeUntrustedBoundary(context.shallowDirectoryTree.join(', '))}`);
   }
 
   if (context.activeDoc) {
     parts.push(`\n## ACTIVE DOCUMENT:`);
-    parts.push(`- File: ${context.activeDoc.relativePath} (${context.activeDoc.languageId})`);
+    parts.push(
+      `- File: ${escapeUntrustedBoundary(context.activeDoc.relativePath)} (${escapeUntrustedBoundary(context.activeDoc.languageId)})`
+    );
     parts.push(`- Cursor at Line: ${context.activeDoc.cursorLine} of ${context.activeDoc.totalLines}`);
     if (context.activeDoc.sensitiveFileSkipped) {
       parts.push(`- Active Selection: [Skipped because the active file matches a sensitive/credential pattern]`);
     } else if (context.activeDoc.selectedCode) {
-      const snippet = context.activeDoc.selectedCode.slice(0, 2500);
+      const snippet = escapeUntrustedBoundary(context.activeDoc.selectedCode.slice(0, 2500));
       const fence = makeSafeFence(snippet);
-      parts.push(`- Active Selection / Code Scope:\n${fence}${context.activeDoc.languageId}\n${snippet}\n${fence}`);
+      const safeLang = escapeUntrustedBoundary(context.activeDoc.languageId);
+      parts.push(`- Active Selection / Code Scope:\n${fence}${safeLang}\n${snippet}\n${fence}`);
     }
   }
   parts.push(`</UNTRUSTED_WORKSPACE_DATA>`);
