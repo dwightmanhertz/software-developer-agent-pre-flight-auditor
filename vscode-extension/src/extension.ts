@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { extractWorkspaceContext, redactSecrets } from './contextExtractor';
-import { interrogatePrompt } from './auditor';
+import { interrogatePrompt, runFollowupAudit } from './auditor';
 import { promptClarifyingQuestions } from './quickPickHandler';
 import { generateSpec } from './specGenerator';
+import { AuditResult, UserClarifications } from './types';
 import {
   getExtensionConfig,
   validateEndpointUrl,
@@ -252,7 +253,7 @@ async function runPreflightAudit(
 
           logMessage(`--- Starting Pre-Flight Audit ---`);
           logMessage(
-            `Endpoint: ${config.endpoint} | Model: ${config.model} | MaxTokens: ${config.maxTokens} | ReasoningEffort: ${config.reasoningEffort} | Timeout: ${config.timeoutSeconds}s | IncludeActiveFile: ${includeActiveFile}`
+            `Endpoint: ${config.endpoint} | Model: ${config.model} | MaxTokens: ${config.maxTokens} | ReasoningEffort: ${config.reasoningEffort} | Timeout: ${config.timeoutSeconds}s | IncludeActiveFile: ${includeActiveFile} | MaxInitialQ: ${config.maxInitialQuestions} | MaxFollowupQ: ${config.maxFollowupQuestions} | FollowupMode: ${config.followupMode}`
           );
           logMessage(
             `Context: root=${workspaceContext.rootName}, manifest=${
@@ -278,7 +279,8 @@ async function runPreflightAudit(
 
     const { workspaceContext, result } = auditResult;
 
-    let clarifications: Record<string, { question: string; answer: string }> | undefined;
+    let finalAuditResult: AuditResult = result;
+    let clarifications: UserClarifications | undefined;
 
     if (result.usedFallback) {
       logMessage(`AUDIT PARSE WARNING: ${result.fallbackReason || 'Unknown parse failure'}`);
@@ -312,9 +314,141 @@ async function runPreflightAudit(
       );
       clarifications = {};
     } else {
-      logMessage(`Audit generated ${result.questions.length} clarifying question(s). Opening QuickPick...`);
-      // Step D: Native QuickPick Questionnaire
-      clarifications = await promptClarifyingQuestions(result.questions);
+      logMessage(`Audit generated ${result.questions.length} initial question(s). Opening QuickPick...`);
+      // Step D1: Native QuickPick Questionnaire (with instant conditional follow-ups)
+      const round1Outcome = await promptClarifyingQuestions(result.questions, {
+        maxFollowups: config.maxFollowupQuestions
+      });
+
+      if (!round1Outcome) {
+        vscode.window.showInformationMessage('Pre-Flight audit cancelled.');
+        return;
+      }
+
+      clarifications = { ...round1Outcome.clarifications };
+      const remainingFollowupBudget = Math.max(
+        0,
+        config.maxFollowupQuestions - round1Outcome.conditionalFollowupsAsked
+      );
+
+      // Step D2: Optional Round 2 Follow-Up Audit Pass
+      let shouldRunFollowupPass = false;
+      if (remainingFollowupBudget > 0 && config.followupMode !== 'off') {
+        if (config.followupMode === 'auto') {
+          shouldRunFollowupPass = true;
+        } else if (
+          config.followupMode === 'alwaysAsk' ||
+          (config.followupMode === 'onCustomInput' && round1Outcome.usedCustomInput)
+        ) {
+          const gateReason = round1Outcome.usedCustomInput
+            ? 'You entered custom requirements — check if they open follow-up questions?'
+            : 'Check if your architectural selections open follow-up questions?';
+
+          const followupGate = await vscode.window.showQuickPick(
+            [
+              {
+                label: '$(check) Compile Spec Now',
+                description: 'Generate final spec immediately using current answers',
+                action: 'compile' as const
+              },
+              {
+                label: `$(sparkle) Check for Follow-Up Questions (up to ${remainingFollowupBudget})`,
+                description: 'Run Round 2 audit with your locked choices & refresh risks/criteria',
+                action: 'followup' as const
+              }
+            ],
+            {
+              title: 'Pre-Flight Auditor: Follow-Up Check',
+              placeHolder: gateReason,
+              ignoreFocusOut: true
+            }
+          );
+
+          if (!followupGate) {
+            vscode.window.showInformationMessage('Pre-Flight audit cancelled.');
+            return;
+          }
+
+          shouldRunFollowupPass = followupGate.action === 'followup';
+        }
+      }
+
+      if (shouldRunFollowupPass) {
+        logMessage(`--- Starting Round 2 Follow-Up Audit (budget=${remainingFollowupBudget}) ---`);
+        const followupResult = await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: 'Agent Pre-Flight Auditor',
+            cancellable: true
+          },
+          async (progress, token) => {
+            const abortController = new AbortController();
+            const cancelListener = token.onCancellationRequested(() => {
+              abortController.abort();
+            });
+            try {
+              progress.report({
+                message: `Evaluating Round 1 choices for follow-up questions (${config.model})...`
+              });
+              return await runFollowupAudit(
+                prompt.trim(),
+                workspaceContext,
+                clarifications!,
+                remainingFollowupBudget,
+                config,
+                abortController.signal,
+                (msg) => logMessage(msg)
+              );
+            } finally {
+              cancelListener.dispose();
+            }
+          }
+        );
+
+        if (!followupResult.usedFallback) {
+          finalAuditResult = {
+            ...finalAuditResult,
+            detected_assumptions:
+              followupResult.detected_assumptions.length > 0
+                ? followupResult.detected_assumptions
+                : finalAuditResult.detected_assumptions,
+            blast_radius_risks:
+              followupResult.blast_radius_risks.length > 0
+                ? followupResult.blast_radius_risks
+                : finalAuditResult.blast_radius_risks,
+            architectural_notes:
+              followupResult.architectural_notes && followupResult.architectural_notes.length > 0
+                ? followupResult.architectural_notes
+                : finalAuditResult.architectural_notes,
+            verification_criteria:
+              followupResult.verification_criteria && followupResult.verification_criteria.length > 0
+                ? followupResult.verification_criteria
+                : finalAuditResult.verification_criteria
+          };
+
+          if (followupResult.questions.length > 0) {
+            logMessage(`Round 2 generated ${followupResult.questions.length} follow-up question(s).`);
+            const round2Outcome = await promptClarifyingQuestions(followupResult.questions, {
+              maxFollowups: 0,
+              roundLabel: 'Follow-Up'
+            });
+
+            if (!round2Outcome) {
+              vscode.window.showInformationMessage('Pre-Flight audit cancelled.');
+              return;
+            }
+
+            clarifications = {
+              ...clarifications,
+              ...round2Outcome.clarifications
+            };
+          } else {
+            logMessage('Round 2 confirmed no additional follow-up questions needed.');
+          }
+        } else {
+          logMessage(`Round 2 follow-up parse skipped (${followupResult.fallbackReason || 'invalid response'}); keeping Round 1 audit.`);
+        }
+      }
     }
 
     if (!clarifications) {
@@ -323,7 +457,7 @@ async function runPreflightAudit(
     }
 
     // Step E: Compile Battle-Tested Spec
-    const compiledSpec = generateSpec(prompt.trim(), workspaceContext, result, clarifications, config);
+    const compiledSpec = generateSpec(prompt.trim(), workspaceContext, finalAuditResult, clarifications, config);
 
     // Step F: Actionable Output
     if (config.autoClipboard) {
@@ -343,9 +477,10 @@ async function runPreflightAudit(
     }
 
     // User Notification Toast
+    const resolvedCount = Object.keys(clarifications).length;
     const clipboardNote = config.autoClipboard ? ' Copied to clipboard!' : '';
     const action = await vscode.window.showInformationMessage(
-      `Pre-Flight Spec generated (${result.questions.length} assumptions resolved).${clipboardNote}`,
+      `Pre-Flight Spec generated (${resolvedCount} decision${resolvedCount === 1 ? '' : 's'} locked).${clipboardNote}`,
       'Open Markdown Preview',
       'Copy to Clipboard'
     );

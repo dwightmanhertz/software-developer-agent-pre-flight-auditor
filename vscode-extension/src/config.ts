@@ -100,6 +100,21 @@ export async function getExtensionConfig(secrets: vscode.SecretStorage): Promise
       ? rawIncludeActive
       : 'selectionOnly';
 
+  const rawMaxInitial = cfg.get<number>('maxInitialQuestions', 4);
+  const maxInitialQuestions = Number.isFinite(rawMaxInitial) ? Math.min(8, Math.max(1, Math.round(rawMaxInitial))) : 4;
+
+  const rawMaxFollowup = cfg.get<number>('maxFollowupQuestions', 2);
+  const maxFollowupQuestions = Number.isFinite(rawMaxFollowup) ? Math.min(6, Math.max(0, Math.round(rawMaxFollowup))) : 2;
+
+  const rawFollowupMode = cfg.get<string>('followupMode', 'onCustomInput');
+  const followupMode: ExtensionConfig['followupMode'] =
+    rawFollowupMode === 'onCustomInput' ||
+    rawFollowupMode === 'alwaysAsk' ||
+    rawFollowupMode === 'auto' ||
+    rawFollowupMode === 'off'
+      ? rawFollowupMode
+      : 'onCustomInput';
+
   return {
     endpoint: validation.normalized,
     apiKey: storedKey || (validation.isLoopback ? 'ollama' : ''),
@@ -112,5 +127,8 @@ export async function getExtensionConfig(secrets: vscode.SecretStorage): Promise
     autoClipboard: cfg.get<boolean>('autoClipboard', true),
     openSpecSplit: cfg.get<boolean>('openSpecSplit', true),
     includeActiveFile,
+    maxInitialQuestions,
+    maxFollowupQuestions,
+    followupMode,
   };
 }

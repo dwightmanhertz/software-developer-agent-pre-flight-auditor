@@ -31,10 +31,18 @@ export interface WorkspaceContext {
   gitBranch?: string;
 }
 
+export interface ConditionalFollowupQuestion {
+  trigger_option_contains: string;
+  id: string;
+  question: string;
+  options: string[];
+}
+
 export interface AuditorQuestion {
   id: string;
   question: string;
   options: string[];
+  conditional_followups?: ConditionalFollowupQuestion[];
 }
 
 export interface AuditResult {
@@ -52,7 +60,14 @@ export interface UserClarifications {
   [questionId: string]: {
     question: string;
     answer: string;
+    isCustom?: boolean;
   };
+}
+
+export interface QuickPickOutcome {
+  clarifications: UserClarifications;
+  usedCustomInput: boolean;
+  conditionalFollowupsAsked: number;
 }
 
 export interface ExtensionConfig {
@@ -67,4 +82,7 @@ export interface ExtensionConfig {
   autoClipboard: boolean;
   openSpecSplit: boolean;
   includeActiveFile: 'selectionOnly' | 'always' | 'never';
+  maxInitialQuestions: number;
+  maxFollowupQuestions: number;
+  followupMode: 'onCustomInput' | 'alwaysAsk' | 'auto' | 'off';
 }

@@ -160,6 +160,29 @@
           "enum": ["selectionOnly", "always", "never"],
           "default": "selectionOnly",
           "description": "Controls when the active editor file is included as context: 'selectionOnly' (default, only when text is selected), 'always', or 'never'."
+        },
+        "agentPreflight.maxInitialQuestions": {
+          "type": "number",
+          "scope": "application",
+          "default": 4,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "Maximum number of clarifying questions asked in the initial Pre-Flight audit pass."
+        },
+        "agentPreflight.maxFollowupQuestions": {
+          "type": "number",
+          "scope": "application",
+          "default": 2,
+          "minimum": 0,
+          "maximum": 6,
+          "description": "Maximum number of follow-up questions allowed when a selection or custom input opens new architectural questions (0 disables follow-ups)."
+        },
+        "agentPreflight.followupMode": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["onCustomInput", "alwaysAsk", "auto", "off"],
+          "default": "onCustomInput",
+          "description": "When to run a Round 2 follow-up audit pass after initial answers: 'onCustomInput' (prompt when custom text is typed), 'alwaysAsk', 'auto', or 'off'."
         }
       }
     }
