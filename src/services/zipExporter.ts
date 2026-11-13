@@ -11,6 +11,7 @@ import configTsRaw from '../../vscode-extension/src/config.ts?raw';
 import tsconfigJsonRaw from '../../vscode-extension/tsconfig.json?raw';
 import readmeMdRaw from '../../vscode-extension/README.md?raw';
 import licenseRaw from '../../vscode-extension/LICENSE?raw';
+import vscodeignoreRaw from '../../vscode-extension/.vscodeignore?raw';
 import iconPngUrl from '../../vscode-extension/icon.png';
 
 export interface ExtensionFileEntry {
@@ -86,6 +87,12 @@ export const EXTENSION_SOURCE_FILES: ExtensionFileEntry[] = [
     language: 'plaintext',
     description: 'MIT License for the VS Code extension',
     content: licenseRaw,
+  },
+  {
+    path: '.vscodeignore',
+    language: 'plaintext',
+    description: 'Excludes node_modules, unbundled TypeScript sources, and dev files from .vsix packages',
+    content: vscodeignoreRaw,
   },
 ];
 
